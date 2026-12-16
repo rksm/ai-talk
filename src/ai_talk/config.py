@@ -179,10 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Codex approval/sandbox preset (default: full-access, like ama).",
     )
     codex.add_argument(
-        "--cd",
         "--cwd",
-        dest="cwd",
-        metavar="DIR",
         type=Path,
         default=Path.cwd(),
         help="Working directory for the Codex agent (default: current directory).",
