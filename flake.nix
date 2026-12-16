@@ -79,6 +79,18 @@
                       p.curl
                     ]
                   }"
+
+                mkdir -p $out/share/bash-completion/completions \
+                  $out/share/zsh/site-functions \
+                  $out/share/fish/vendor_completions.d
+                for shell in bash zsh fish; do
+                  PYTHONPATH="$out/lib/ai-talk" ${pyEnv}/bin/python3 -m ai_talk.completions "$shell" \
+                    > $out/share/$(case "$shell" in
+                      bash) echo bash-completion/completions/ai-talk ;;
+                      zsh) echo zsh/site-functions/_ai-talk ;;
+                      fish) echo fish/vendor_completions.d/ai-talk.fish ;;
+                    esac)
+                done
                 runHook postInstall
               '';
 
