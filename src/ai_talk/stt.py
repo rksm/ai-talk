@@ -17,19 +17,11 @@ from .audio import (
     AudioRecorder,
     pcm16_rms,
 )
-from .config import DEFAULT_STT_MODEL
+from .config import DEFAULT_STT_MODEL, STREAMING_LANGUAGES
 
 STREAMING_URL = "wss://streaming.assemblyai.com/v3/ws"
 COMMIT_TIMEOUT_S = 5.0
 INACTIVITY_TIMEOUT_S = 30
-
-# Languages accepted by AssemblyAI STT 3.7 Realtime and Universal-3.6 Pro.
-STREAMING_LANGUAGES = frozenset(
-    (
-        "af ar yue ca da nl en et fi fr gl de he hi it ja "
-        "ko zh mr no nn fa pt ro ru es sv tr ur vi xh zu"
-    ).split()
-)
 
 
 def build_streaming_url(

@@ -12,6 +12,13 @@ from typing import List, Optional, Tuple
 from .stretch import MAX_SPEED, MIN_SPEED, clamp_speed
 
 DEFAULT_STT_MODEL = "assemblyai-stt-3-7-realtime-agent"
+# Languages accepted by AssemblyAI STT 3.7 Realtime and Universal-3.6 Pro.
+STREAMING_LANGUAGES = frozenset(
+    (
+        "af ar yue ca da nl en et fi fr gl de he hi it ja "
+        "ko zh mr no nn fa pt ro ru es sv tr ur vi xh zu"
+    ).split()
+)
 DEFAULT_FREESTYLE_DB = Path("~/.config/Freestyle/freestyle.db").expanduser()
 DEFAULT_ENV_FILE = Path("~/.config/ai-talk/env").expanduser()
 
@@ -26,6 +33,7 @@ Guidelines for spoken replies:
 """
 
 VOICES = ("caramel-2-female", "caramel-2-male")
+DEFAULT_ASSEMBLYAI_VOICE = "aai-montgomery"
 TONES = ("normal", "thinking", "happy", "excited", "serious", "shout")
 PERMISSION_MODES = ("full-access", "auto", "read-only", "plan")
 
@@ -152,10 +160,39 @@ def resolve_assemblyai_api_key(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ai-talk",
-        description=(
-            "Talk to a headless Codex or Pi agent via AssemblyAI STT 3.7 Realtime Agent "
-            "and streaming Caramel-2 or AssemblyAI text-to-speech."
-        ),
+        usage="%(prog)s [options]",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Talk to Codex or Pi. Press Space to record, send or interrupt.",
+        epilog=f"""Voices for --voice
+  Caramel-2 (local)     {VOICES[0]} (default), {VOICES[1]}
+
+  AssemblyAI (English, US service) — selected voices
+    {DEFAULT_ASSEMBLYAI_VOICE}      American man, deep and relaxed (ai-talk default)
+    aai-selena          American woman, warm and clear
+    aai-charlotte       American woman, rich storytelling voice
+    aai-darla           American woman, steady narration
+    aai-kendra          American woman, low and slow
+    aai-lawanda         Woman, expressive and high-pitched
+    aai-nancy           British woman, crisp and measured
+    aai-hoyt            British man, warm and theatrical
+    aai-brayden         Irish man, brisk and energetic
+    aai-wallace         Man, soft and breathy
+    aai-arno            American man, raspy and fast
+    aai-arvid           American man, raspy and measured
+    aai-ernest          American man, high-pitched and fast
+    aai-gregorio        American man, deep and smooth
+    aai-hipolito        American man, deep and slow
+    aai-irwin           American man, warm storytelling voice
+    aai-peter           American man, clear and measured
+
+  Preview more voices and copy a voice ID from the catalog
+  https://www.assemblyai.com/dashboard/text-to-speech/voices
+
+Examples
+  ai-talk --voice caramel-2-male --tone happy
+  ai-talk --tts-model assemblyai --voice aai-nancy
+  ai-talk --agent pi --hands-free --language en --language de
+  ai-talk --text "Summarize this project" --no-tts""",
     )
 
     agent = parser.add_argument_group("Agent")
@@ -167,6 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument(
         "--pi-command",
+        metavar="CMD",
         default="pi",
         help="Path or name of the Pi binary (default: pi).",
     )
@@ -174,24 +212,24 @@ def build_parser() -> argparse.ArgumentParser:
         "-m",
         "--model",
         default=None,
-        help="Model override (Pi accepts provider/model; defaults to the agent configuration).",
+        help="Agent model (Pi accepts provider/model). Defaults to the agent configuration.",
     )
     agent.add_argument(
         "--fast",
         action="store_true",
-        help="Enable Codex fast mode (service_tier=fast).",
+        help="Enable Codex fast mode.",
     )
     agent.add_argument(
         "--effort",
         choices=("none", "off", "minimal", "low", "medium", "high", "xhigh", "max"),
         default=None,
-        help="Reasoning effort override (Pi also accepts off and max; none maps to off for Pi).",
+        help="Reasoning effort. Only Pi accepts off and max. Pi treats none as off.",
     )
     agent.add_argument(
         "--permission-mode",
         choices=PERMISSION_MODES,
         default="full-access",
-        help="Codex approval/sandbox preset (default: full-access, like ama).",
+        help="Codex approval/sandbox preset (default: full-access).",
     )
     agent.add_argument(
         "--cwd",
@@ -212,11 +250,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument(
         "--instructions",
+        metavar="TEXT",
         default=None,
         help="Custom voice instructions (appended to the system prompt for Pi).",
     )
     agent.add_argument(
         "--codex-command",
+        metavar="CMD",
         default="codex",
         help="Path or name of the codex binary (default: codex).",
     )
@@ -225,7 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
     stt.add_argument(
         "--hands-free",
         action="store_true",
-        help="Continuous hands-free conversation using AssemblyAI end_of_turn detection.",
+        help="Send each turn automatically when you pause.",
     )
     stt.add_argument(
         "--turn-silence-ms",
@@ -236,30 +276,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stt.add_argument(
         "--stt-model",
+        metavar="MODEL",
         default=DEFAULT_STT_MODEL,
         help=f"AssemblyAI streaming speech model (default: {DEFAULT_STT_MODEL}).",
     )
     stt.add_argument(
         "--language",
         dest="languages",
+        metavar="CODE",
         action="append",
         default=[],
-        help="Language code hint for AssemblyAI (repeatable, e.g. --language en).",
+        help="Transcription hint (repeatable). Codes: " + " ".join(sorted(STREAMING_LANGUAGES)),
     )
     stt.add_argument(
         "--keyterm",
         dest="keyterms",
+        metavar="WORD",
         action="append",
         default=[],
-        help="Vocabulary biasing term for AssemblyAI (repeatable).",
+        help="Favor a word or phrase (repeatable, up to 100 terms of 50 characters each).",
     )
     stt.add_argument(
         "--assemblyai-key",
+        metavar="KEY",
         default=None,
-        help="Explicit AssemblyAI API key (defaults to Freestyle DB, then ASSEMBLYAI_API_KEY).",
+        help="Key for transcription and speech. Defaults to Freestyle DB, then ASSEMBLYAI_API_KEY or an env file.",
     )
     stt.add_argument(
         "--vad-threshold",
+        metavar="RMS",
         type=float,
         default=0.012,
         help="Mic RMS threshold (0..1) that wakes AssemblyAI in --hands-free mode (default: 0.012).",
@@ -275,42 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
     tts.add_argument(
         "-v",
         "--voice",
-        help="Caramel-2 voice (caramel-2-female or caramel-2-male) or AssemblyAI voice ID (default: aai-montgomery).",
-    )
-    tts.add_argument(
-        "--tone",
-        choices=TONES,
-        default="normal",
-        help="Caramel-2 delivery tone (default: normal).",
-    )
-    tts.add_argument(
-        "--steps",
-        type=int,
-        default=16,
-        help="Caramel-2 flow steps (default: 16; 10 is slightly faster).",
-    )
-    tts.add_argument(
-        "--seed",
-        type=int,
-        default=697,
-        help="Caramel-2 RNG seed (default: 697).",
-    )
-    tts.add_argument(
-        "--device",
-        default="auto",
-        help="Caramel-2 compute device: auto, cuda, rocm, cpu (default: auto).",
-    )
-    tts.add_argument(
-        "--compile",
-        dest="compile_tts",
-        action="store_true",
-        help="Enable torch.compile for Caramel-2 flow steps.",
-    )
-    tts.add_argument(
-        "--weights-dir",
-        type=Path,
-        default=None,
-        help="Override Caramel-2 weights directory.",
+        help="Voice name or ID. See voices and defaults below.",
     )
     tts.add_argument(
         "--gain",
@@ -323,19 +333,64 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=1.0,
         help=(
-            f"Initial playback speed multiplier ({MIN_SPEED:.1f}..{MAX_SPEED:.1f}, default: 1.0). "
-            "Can be changed live with '>' and '<' during playback."
+            f"Playback speed ({MIN_SPEED:.1f}–{MAX_SPEED:.1f}, default: 1.0). "
+            "Use > or < to adjust and = to reset."
         ),
+    )
+    tts.add_argument(
+        "--no-tts",
+        action="store_true",
+        help="Disable audio synthesis and playback (text output only).",
+    )
+
+    caramel = parser.add_argument_group("Caramel-2 only")
+    caramel.add_argument(
+        "--tone",
+        choices=TONES,
+        default="normal",
+        help="Delivery tone (default: normal).",
+    )
+    caramel.add_argument(
+        "--steps",
+        type=int,
+        default=16,
+        help="Flow steps (default: 16). Use 10 for faster synthesis.",
+    )
+    caramel.add_argument(
+        "--seed",
+        type=int,
+        default=697,
+        help="RNG seed (default: 697).",
+    )
+    caramel.add_argument(
+        "--device",
+        default="auto",
+        help="Compute device: auto, cuda, rocm, cpu (default: auto).",
+    )
+    caramel.add_argument(
+        "--compile",
+        dest="compile_tts",
+        action="store_true",
+        help="Enable torch.compile for flow steps.",
+    )
+    caramel.add_argument(
+        "--weights-dir",
+        metavar="DIR",
+        type=Path,
+        default=None,
+        help="Override weights directory.",
     )
 
     audio = parser.add_argument_group("Audio devices")
     audio.add_argument(
         "--mic-device",
+        metavar="NAME",
         default=None,
         help="PulseAudio/PipeWire input source name (default: system default mic).",
     )
     audio.add_argument(
         "--speaker-device",
+        metavar="NAME",
         default=None,
         help="PulseAudio/PipeWire output sink name (default: system default speaker).",
     )
@@ -344,12 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--text",
         default=None,
-        help="Send a single text prompt instead of recording from mic (plays streaming TTS and exits).",
-    )
-    mode.add_argument(
-        "--no-tts",
-        action="store_true",
-        help="Disable audio synthesis and playback (text output only).",
+        help="Send one prompt without using the mic, then exit.",
     )
     mode.add_argument(
         "--verbose",
@@ -367,7 +417,7 @@ def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
             parser.error(f"--voice must be one of {', '.join(VOICES)} for Caramel-2")
         args.voice = args.voice or VOICES[0]
     else:
-        args.voice = args.voice or "aai-montgomery"
+        args.voice = args.voice or DEFAULT_ASSEMBLYAI_VOICE
     if args.agent == "pi":
         if args.fast:
             parser.error("--fast is only supported by Codex")

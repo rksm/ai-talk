@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sqlite3
 
 import pytest
@@ -10,6 +11,7 @@ from pathlib import Path
 from ai_talk.config import (
     DEFAULT_STT_MODEL,
     DEFAULT_VOICE_INSTRUCTIONS,
+    build_parser,
     parse_args,
     resolve_assemblyai_api_key,
 )
@@ -91,3 +93,12 @@ def test_pi_options() -> None:
 def test_incompatible_agent_options(options) -> None:
     with pytest.raises(SystemExit):
         parse_args(options)
+
+
+def test_help_examples_are_valid():
+    help_text = build_parser().format_help()
+    examples = [line.strip() for line in help_text.splitlines() if line.startswith("  ai-talk ")]
+    assert examples
+    for example in examples:
+        cfg = parse_args(shlex.split(example)[1:])
+        assert cfg.voice in help_text
