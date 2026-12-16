@@ -1,4 +1,4 @@
-"""In-process Caramel-2 GPU streaming TTS worker feeding PipeWire/PulseAudio playback."""
+"""In-process Caramel-2 GPU streaming TTS worker feeding paced PipeWire playback."""
 
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ class StreamingCaramelTTS:
         weights_dir: Optional[Path] = None,
         speaker_device: Optional[str] = None,
         gain: float = 1.0,
+        speed: float = 1.0,
         on_log: Optional[Callable[[str], None]] = None,
     ):
         self.voice = voice
@@ -58,13 +59,16 @@ class StreamingCaramelTTS:
         self.weights_dir = weights_dir
         self._log = on_log or (lambda _msg: None)
 
-        self.player = StreamingAudioPlayer(device=speaker_device, gain=gain)
+        self.player = StreamingAudioPlayer(
+            device=speaker_device, gain=gain, speed=speed
+        )
         self._engine = None
         self.device_label = "unloaded"
 
-        self._queue: queue.Queue[Optional[Tuple[int, Optional[str]]]] = queue.Queue()
+        self._queue: queue.Queue[Optional[Tuple[int, int, Optional[str]]]] = queue.Queue()
         self._gen_lock = threading.Lock()
         self._generation = 0
+        self._player_gen = 0
         self._cancel_event = threading.Event()
         self._speaking = threading.Event()
         self._turn_done_event = threading.Event()
@@ -74,6 +78,16 @@ class StreamingCaramelTTS:
     @property
     def is_speaking(self) -> bool:
         return self._speaking.is_set()
+
+    @property
+    def speed(self) -> float:
+        return self.player.speed
+
+    def set_speed(self, speed: float) -> float:
+        return self.player.set_speed(speed)
+
+    def adjust_speed(self, delta: float) -> float:
+        return self.player.adjust_speed(delta)
 
     def load(self) -> str:
         """Load Caramel-2 weights into GPU memory (call once at startup)."""
@@ -102,6 +116,7 @@ class StreamingCaramelTTS:
         with self._gen_lock:
             self._generation += 1
             gen = self._generation
+            self._player_gen = self.player.begin_turn()
             self._cancel_event.clear()
             self._turn_done_event.clear()
             self._drain_queue_locked()
@@ -114,7 +129,7 @@ class StreamingCaramelTTS:
         with self._gen_lock:
             if gen != self._generation:
                 return
-            self._queue.put((gen, cleaned))
+            self._queue.put((gen, self._player_gen, cleaned))
 
     def mark_turn_end(self, gen: int) -> None:
         """Signal that no more text chunks will be enqueued for `gen`."""
@@ -122,10 +137,14 @@ class StreamingCaramelTTS:
             if gen != self._generation:
                 self._turn_done_event.set()
                 return
-            self._queue.put((gen, None))
+            self._queue.put((gen, self._player_gen, None))
 
     async def wait_turn_done(self) -> None:
-        await asyncio.to_thread(self._turn_done_event.wait)
+        await asyncio.to_thread(self._wait_turn_done_sync)
+
+    def _wait_turn_done_sync(self) -> None:
+        self._turn_done_event.wait()
+        self.player.wait_turn_done()
 
     def cancel(self) -> None:
         """Immediately stop synthesizing and playing audio (for barge-in)."""
@@ -142,6 +161,7 @@ class StreamingCaramelTTS:
         self._queue.put(None)
         if self._worker is not None:
             self._worker.join(timeout=2.0)
+        self.player.close()
 
     def _drain_queue_locked(self) -> None:
         while True:
@@ -164,15 +184,13 @@ class StreamingCaramelTTS:
                 self.player.stop_immediately()
                 return
 
-            gen, text = item
+            gen, pgen, text = item
             if self._is_stale(gen):
                 continue
 
             if text is None:
-                # End-of-turn sentinel: let the PipeWire buffer finish playing naturally.
-                if active_gen == gen:
-                    self.player.drain()
-                    active_gen = None
+                self.player.finish_turn(pgen)
+                active_gen = None
                 self._speaking.clear()
                 self._turn_done_event.set()
                 continue
@@ -197,7 +215,6 @@ class StreamingCaramelTTS:
                     style=self.tone,
                 ):
                     if self._is_stale(gen):
-                        self.player.stop_immediately()
                         prev_chunk = None
                         break
                     if first_chunk:
@@ -206,8 +223,7 @@ class StreamingCaramelTTS:
                             f"for {text[:50]!r}"
                         )
                     if prev_chunk is not None:
-                        ok = self.player.write(prev_chunk)
-                        if not ok:
+                        if not self.player.enqueue(pgen, prev_chunk):
                             prev_chunk = None
                             break
                     if first_chunk:
@@ -217,7 +233,9 @@ class StreamingCaramelTTS:
                         prev_chunk = chunk
 
                 if prev_chunk is not None and not self._is_stale(gen):
-                    self.player.write(_apply_edge_fade(prev_chunk, fade_in=False, fade_out=True))
-                    self.player.write(_INTER_SENTENCE_SILENCE)
+                    self.player.enqueue(
+                        pgen, _apply_edge_fade(prev_chunk, fade_in=False, fade_out=True)
+                    )
+                    self.player.enqueue(pgen, _INTER_SENTENCE_SILENCE)
             except Exception as exc:
                 self._log(f"tts: error synthesizing {text[:40]!r}: {exc}")

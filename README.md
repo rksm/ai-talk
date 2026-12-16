@@ -27,6 +27,8 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 ## Controls (interactive mode)
 
 - **`Space` / `Enter`**: Start recording → press again to send. Press while Codex is speaking to interrupt and immediately start talking (barge-in).
+- **`>` / `<`** (or `+` / `-`): Increase / decrease playback speed by `0.1x` (`0.5x`–`2.5x`, pitch-preserved via Rubber Band) — works live while speech is playing.
+- **`=`**: Reset playback speed to `1.0x`.
 - **`Esc`**: Cancel recording, or stop playback without starting a new recording.
 - **`t`**: Type a prompt instead of speaking.
 - **`q` / `Ctrl-C`**: Quit.
@@ -47,6 +49,7 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 | `-v, --voice VOICE` | `caramel-2-female` (default) or `caramel-2-male` |
 | `--tone TONE` | `normal\|thinking\|happy\|excited\|serious\|shout` |
 | `--steps N` | Caramel-2 flow steps (default: `16`; `10` is slightly faster) |
+| `--speed X` | Initial playback speed multiplier (`0.5`–`2.5`, default: `1.0`) |
 | `--no-tts` | Print Codex responses without audio playback |
 | `--verbose` | Show STT, Codex, and TTS latency diagnostics |
 

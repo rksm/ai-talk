@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from .stretch import MAX_SPEED, MIN_SPEED, clamp_speed
+
 DEFAULT_STT_MODEL = "assemblyai-stt-3-7-realtime-agent"
 DEFAULT_FREESTYLE_DB = Path("~/.config/Freestyle/freestyle.db").expanduser()
 DEFAULT_ENV_FILE = Path("~/.config/ai-talk/env").expanduser()
@@ -55,6 +57,7 @@ class TalkConfig:
     compile_tts: bool = False
     weights_dir: Optional[Path] = None
     gain: float = 1.0
+    speed: float = 1.0
 
     mic_device: Optional[str] = None
     speaker_device: Optional[str] = None
@@ -289,6 +292,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="Playback gain multiplier for Caramel-2 audio (default: 1.0).",
     )
+    tts.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help=(
+            f"Initial playback speed multiplier ({MIN_SPEED:.1f}..{MAX_SPEED:.1f}, default: 1.0). "
+            "Can be changed live with '>' and '<' during playback."
+        ),
+    )
 
     audio = parser.add_argument_group("Audio devices")
     audio.add_argument(
@@ -353,6 +365,7 @@ def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
         compile_tts=args.compile_tts,
         weights_dir=args.weights_dir,
         gain=args.gain,
+        speed=clamp_speed(args.speed),
         mic_device=args.mic_device,
         speaker_device=args.speaker_device,
         text=args.text,

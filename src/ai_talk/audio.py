@@ -1,14 +1,18 @@
-"""Low-latency Linux audio capture and streaming playback via PipeWire / PulseAudio."""
+"""Low-latency Linux audio capture and paced streaming playback with live speed control."""
 
 from __future__ import annotations
 
 import asyncio
+import queue
 import shutil
 import subprocess
 import threading
-from typing import AsyncIterator, Optional
+import time
+from typing import AsyncIterator, Optional, Tuple
 
 import numpy as np
+
+from .stretch import RubberBandTimeStretcher, clamp_speed
 
 CAPTURE_SAMPLE_RATE = 16000
 CAPTURE_CHANNELS = 1
@@ -20,6 +24,8 @@ CAPTURE_CHUNK_BYTES = (
 
 PLAYBACK_SAMPLE_RATE = 48000
 PLAYBACK_CHANNELS = 1
+_PLAYBACK_FRAME_SAMPLES = int(PLAYBACK_SAMPLE_RATE * 0.04)  # 40 ms frames for live speed updates
+_MAX_BUFFER_AHEAD_S = 0.06  # Keep ~60 ms ahead of playback so >/< applies within ~80 ms
 
 
 def pcm16_rms(chunk: bytes) -> float:
@@ -146,15 +152,108 @@ class AudioRecorder:
 
 
 class StreamingAudioPlayer:
-    """Thread-safe streaming 48 kHz mono float32 audio player with instant stop."""
+    """Paced 48 kHz mono float32 audio player with live pitch-preserving speed control.
 
-    def __init__(self, device: Optional[str] = None, gain: float = 1.0):
+    Raw PCM chunks are queued by the TTS synthesizer and stretched frame-by-frame
+    (40 ms slices) on a dedicated playback thread, pacing PipeWire writes to keep
+    only ~60 ms buffered ahead so live speed changes (`>` / `<`) take effect
+    almost immediately and barge-in stops audio cleanly.
+    """
+
+    def __init__(
+        self,
+        device: Optional[str] = None,
+        gain: float = 1.0,
+        speed: float = 1.0,
+    ):
         self.device = device
         self.gain = float(gain)
-        self._lock = threading.Lock()
+        self._speed = clamp_speed(speed)
+        self._speed_lock = threading.Lock()
+
+        self._proc_lock = threading.Lock()
         self._proc: Optional[subprocess.Popen[bytes]] = None
 
-    def _ensure_started_locked(self) -> subprocess.Popen[bytes]:
+        self._gen_lock = threading.Lock()
+        self._generation = 0
+        self._cancel_event = threading.Event()
+        self._turn_done_event = threading.Event()
+        self._turn_done_event.set()
+        self._queue: queue.Queue[Optional[Tuple[int, Optional[np.ndarray]]]] = queue.Queue()
+        self._pump = threading.Thread(
+            target=self._run_pump, name="audio-playback", daemon=True
+        )
+        self._pump.start()
+
+    @property
+    def speed(self) -> float:
+        with self._speed_lock:
+            return self._speed
+
+    def set_speed(self, speed: float) -> float:
+        with self._speed_lock:
+            self._speed = clamp_speed(speed)
+            return self._speed
+
+    def adjust_speed(self, delta: float) -> float:
+        with self._speed_lock:
+            self._speed = clamp_speed(self._speed + delta)
+            return self._speed
+
+    def begin_turn(self) -> int:
+        with self._gen_lock:
+            self._generation += 1
+            gen = self._generation
+            self._cancel_event.clear()
+            self._turn_done_event.clear()
+            self._drain_queue_locked()
+        return gen
+
+    def enqueue(self, gen: int, samples: np.ndarray) -> bool:
+        if samples.size == 0:
+            return True
+        with self._gen_lock:
+            if gen != self._generation or self._cancel_event.is_set():
+                return False
+            self._queue.put((gen, np.asarray(samples, dtype=np.float32)))
+            return True
+
+    def finish_turn(self, gen: int) -> None:
+        with self._gen_lock:
+            if gen != self._generation or self._cancel_event.is_set():
+                self._turn_done_event.set()
+                return
+            self._queue.put((gen, None))
+
+    def wait_turn_done(self) -> None:
+        self._turn_done_event.wait()
+
+    def stop_immediately(self) -> None:
+        """Abort current playback immediately (for barge-in / interrupt)."""
+        with self._gen_lock:
+            self._generation += 1
+            self._cancel_event.set()
+            self._drain_queue_locked()
+        with self._proc_lock:
+            self._cleanup_proc_locked(kill=True)
+        self._turn_done_event.set()
+
+    def close(self) -> None:
+        self.stop_immediately()
+        self._queue.put(None)
+        self._pump.join(timeout=2.0)
+
+    def _drain_queue_locked(self) -> None:
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+
+    def _is_stale(self, gen: int) -> bool:
+        return self._cancel_event.is_set() or gen != self._generation
+
+    def _ensure_proc_locked(self) -> subprocess.Popen[bytes]:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
         cmd = _playback_command(self.device)
@@ -167,16 +266,15 @@ class StreamingAudioPlayer:
         )
         return self._proc
 
-    def write(self, samples: np.ndarray) -> bool:
-        """Write float32 mono samples to the playback stream. Returns False if stopped/closed."""
+    def _write_raw(self, samples: np.ndarray) -> bool:
         if samples.size == 0:
             return True
         arr = np.asarray(samples, dtype=np.float32)
         if self.gain != 1.0:
             arr = np.clip(arr * self.gain, -0.99, 0.99)
         raw = arr.astype("<f4", copy=False).tobytes()
-        with self._lock:
-            proc = self._ensure_started_locked()
+        with self._proc_lock:
+            proc = self._ensure_proc_locked()
             stdin = proc.stdin
             if stdin is None:
                 return False
@@ -185,12 +283,11 @@ class StreamingAudioPlayer:
                 stdin.flush()
                 return True
             except (BrokenPipeError, OSError, ValueError):
-                self._cleanup_locked(kill=True)
+                self._cleanup_proc_locked(kill=True)
                 return False
 
-    def drain(self) -> None:
-        """Close stdin and wait for queued audio to finish playing naturally."""
-        with self._lock:
+    def _drain_proc(self) -> None:
+        with self._proc_lock:
             proc = self._proc
             self._proc = None
         if proc is None:
@@ -206,12 +303,7 @@ class StreamingAudioPlayer:
             proc.kill()
             proc.wait()
 
-    def stop_immediately(self) -> None:
-        """Kill playback immediately (for barge-in / interrupt)."""
-        with self._lock:
-            self._cleanup_locked(kill=True)
-
-    def _cleanup_locked(self, kill: bool) -> None:
+    def _cleanup_proc_locked(self, kill: bool) -> None:
         proc = self._proc
         self._proc = None
         if proc is None:
@@ -231,3 +323,79 @@ class StreamingAudioPlayer:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+
+    def _run_pump(self) -> None:
+        stretcher: Optional[RubberBandTimeStretcher] = None
+        active_gen: Optional[int] = None
+        stream_start: Optional[float] = None
+        written_samples = 0
+
+        try:
+            while True:
+                item = self._queue.get()
+                if item is None:
+                    with self._proc_lock:
+                        self._cleanup_proc_locked(kill=True)
+                    return
+
+                gen, samples = item
+                if self._is_stale(gen):
+                    continue
+
+                if samples is None:
+                    if active_gen == gen:
+                        if stretcher is not None:
+                            tail = stretcher.flush()
+                            if tail.size > 0 and not self._is_stale(gen):
+                                self._write_raw(tail)
+                        self._drain_proc()
+                        active_gen = None
+                        stream_start = None
+                        written_samples = 0
+                    self._turn_done_event.set()
+                    continue
+
+                if active_gen != gen:
+                    active_gen = gen
+                    stream_start = None
+                    written_samples = 0
+                    if stretcher is None:
+                        stretcher = RubberBandTimeStretcher(
+                            sample_rate=PLAYBACK_SAMPLE_RATE,
+                            initial_speed=self.speed,
+                        )
+                    else:
+                        stretcher.reset(self.speed)
+
+                assert stretcher is not None
+                for offset in range(0, samples.size, _PLAYBACK_FRAME_SAMPLES):
+                    if self._is_stale(gen):
+                        with self._proc_lock:
+                            self._cleanup_proc_locked(kill=True)
+                        active_gen = None
+                        stream_start = None
+                        written_samples = 0
+                        break
+                    frame = samples[offset : offset + _PLAYBACK_FRAME_SAMPLES]
+                    stretched = stretcher.process(frame, speed=self.speed)
+                    if stretched.size == 0:
+                        continue
+                    if stream_start is None:
+                        stream_start = time.monotonic()
+                    if not self._write_raw(stretched):
+                        break
+                    written_samples += stretched.size
+                    elapsed = time.monotonic() - stream_start
+                    ahead = (written_samples / PLAYBACK_SAMPLE_RATE) - elapsed
+                    if ahead > _MAX_BUFFER_AHEAD_S:
+                        # Interruptible sleep keeps PipeWire fed without building a long backlog.
+                        if self._cancel_event.wait(ahead - (_MAX_BUFFER_AHEAD_S * 0.5)):
+                            with self._proc_lock:
+                                self._cleanup_proc_locked(kill=True)
+                            active_gen = None
+                            stream_start = None
+                            written_samples = 0
+                            break
+        finally:
+            if stretcher is not None:
+                stretcher.close()

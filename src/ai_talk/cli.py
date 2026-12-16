@@ -13,6 +13,7 @@ from typing import Iterator, List, Optional
 
 from .codex import CodexAppServerClient
 from .config import TalkConfig, parse_args, resolve_assemblyai_api_key
+from .stretch import SPEED_STEP
 from .stt import AssemblyAIRealtimeSTT, listen_hands_free, record_push_to_talk
 from .text_chunker import SpeechChunker
 from .tts import StreamingCaramelTTS
@@ -126,6 +127,7 @@ class TalkSession:
                 weights_dir=cfg.weights_dir,
                 speaker_device=cfg.speaker_device,
                 gain=cfg.gain,
+                speed=cfg.speed,
                 on_log=self._log,
             )
         )
@@ -162,11 +164,12 @@ class TalkSession:
 
         tier_label = " [fast]" if session_info.service_tier == "fast" else ""
         effort_label = f" effort={session_info.effort}" if session_info.effort else ""
+        speed_str = f", speed={self.tts.speed:.2g}x" if self.tts is not None else ""
         sys.stderr.write(
             f"\x1b[1mai-talk ready\x1b[0m ({time.perf_counter() - t0:.1f}s)\n"
             f"  Codex:  {session_info.model}{tier_label}{effort_label} "
             f"(mode={self.cfg.permission_mode}, thread={session_info.thread_id[:8]})\n"
-            f"  TTS:    {tts_device} (voice={self.cfg.voice}, tone={self.cfg.tone})\n"
+            f"  TTS:    {tts_device} (voice={self.cfg.voice}, tone={self.cfg.tone}{speed_str})\n"
         )
         if needs_stt:
             mode_str = "hands-free (AssemblyAI end_of_turn)" if self.cfg.hands_free else "press Space/Enter to talk"
@@ -174,11 +177,30 @@ class TalkSession:
                 f"  STT:    {self.cfg.stt_model} (key: {self._key_source}) · {mode_str}\n"
             )
             sys.stderr.write(
-                "  Keys:   Space/Enter = talk or interrupt · t = type · q / Ctrl-C = quit\n\n"
+                "  Keys:   Space/Enter = talk or interrupt · >/< = speed (= reset) · t = type · q / Ctrl-C = quit\n\n"
             )
         else:
             sys.stderr.write("\n")
         sys.stderr.flush()
+
+    def _handle_speed_key(self, ch: str, *, inline: bool = False) -> bool:
+        """Apply >/< (and +/-/=) playback speed adjustments. Returns True if handled."""
+        if self.tts is None:
+            return False
+        if ch in (">", "+"):
+            new_speed = self.tts.adjust_speed(SPEED_STEP)
+        elif ch in ("<", "-"):
+            new_speed = self.tts.adjust_speed(-SPEED_STEP)
+        elif ch == "=":
+            new_speed = self.tts.set_speed(1.0)
+        else:
+            return False
+        if inline:
+            sys.stderr.write(f" \x1b[2m[speed: {new_speed:.2g}x]\x1b[0m")
+            sys.stderr.flush()
+        else:
+            _write_status(f"Playback speed: {new_speed:.2g}x")
+        return True
 
     async def close(self) -> None:
         if self.tts is not None:
@@ -274,6 +296,8 @@ class TalkSession:
     async def _wait_barge_in(self, keys: _KeyReader) -> str:
         while True:
             ch = await keys.next_key()
+            if self._handle_speed_key(ch, inline=True):
+                continue
             if ch in (" ", "\r", "\n", "\x1b", "q", "\x03"):
                 return ch
 
@@ -295,8 +319,13 @@ class TalkSession:
         start_recording_now = False
         while True:
             if not start_recording_now:
-                _write_status("Ready — press Space/Enter to talk (t = type, q = quit)")
+                speed_hint = f" · {self.tts.speed:.2g}x" if self.tts is not None else ""
+                _write_status(
+                    f"Ready — Space/Enter to talk (>/< speed{speed_hint} · t = type · q = quit)"
+                )
                 ch = await keys.next_key()
+                if self._handle_speed_key(ch, inline=False):
+                    continue
                 if ch in ("q", "\x03"):
                     return
                 if ch == "t":
@@ -372,6 +401,8 @@ class TalkSession:
                 nonlocal typed_prompt, quit_now
                 while not cancel_event.is_set():
                     ch = await keys.next_key()
+                    if self._handle_speed_key(ch, inline=False):
+                        continue
                     if ch in ("q", "\x03"):
                         quit_now = True
                         cancel_event.set()
@@ -429,7 +460,14 @@ async def _async_main(cfg: TalkConfig) -> int:
         if cfg.text is not None:
             sys.stdout.write(f"\x1b[1;32mYou:\x1b[0m {cfg.text}\n")
             sys.stdout.flush()
-            await session.run_turn(cfg.text, keys=None)
+            keys = _KeyReader() if sys.stdin.isatty() else None
+            if keys is not None:
+                keys.start()
+            try:
+                await session.run_turn(cfg.text, keys=keys)
+            finally:
+                if keys is not None:
+                    keys.stop()
         else:
             await session.run_interactive()
         return 0

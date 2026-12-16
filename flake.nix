@@ -69,6 +69,7 @@
 
                 makeWrapper ${pyEnv}/bin/python3 $out/bin/ai-talk \
                   --set PYTHONPATH "$out/lib/ai-talk" \
+                  --set RUBBERBAND_LIB "${p.rubberband}/lib/librubberband.so.3" \
                   --add-flags "-m ai_talk" \
                   --prefix PATH : "${
                     p.lib.makeBinPath [
@@ -161,6 +162,7 @@
             ];
             shellHook = ''
               export PYTHONPATH="$PWD/src:${caramel-2-linux}:$PYTHONPATH"
+              export RUBBERBAND_LIB="${pkgsCuda.rubberband}/lib/librubberband.so.3"
             '';
           };
         }
