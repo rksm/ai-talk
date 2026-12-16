@@ -1,4 +1,4 @@
-"""Interactive voice conversation CLI tying together AssemblyAI, Codex, and Caramel-2."""
+"""Interactive voice conversation CLI tying together AssemblyAI, agents, and Caramel-2."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Iterator, List, Optional
 
 from .codex import CodexAppServerClient
 from .config import TalkConfig, parse_args, resolve_assemblyai_api_key
+from .pi import PiRPCClient
 from .stretch import SPEED_STEP
 from .stt import AssemblyAIRealtimeSTT, listen_hands_free, record_push_to_talk
 from .text_chunker import SpeechChunker
@@ -103,17 +104,23 @@ class TalkSession:
             if cfg.verbose
             else (lambda _m: None)
         )
-        self.codex = CodexAppServerClient(
+        self.agent_name = "Pi" if cfg.agent == "pi" else "Codex"
+        agent_options = dict(
             cwd=cfg.cwd,
             model=cfg.model,
-            fast=cfg.fast,
             effort=cfg.effort,
-            permission_mode=cfg.permission_mode,
             instructions=cfg.instructions,
-            resume_thread_id=cfg.resume,
-            command=cfg.codex_command,
             on_log=self._log,
         )
+        if cfg.agent == "pi":
+            self.agent = PiRPCClient(
+                **agent_options, resume_session=cfg.resume, command=cfg.pi_command,
+            )
+        else:
+            self.agent = CodexAppServerClient(
+                **agent_options, fast=cfg.fast, permission_mode=cfg.permission_mode,
+                resume_thread_id=cfg.resume, command=cfg.codex_command,
+            )
         self.tts: Optional[StreamingCaramelTTS] = (
             None
             if cfg.no_tts
@@ -152,14 +159,15 @@ class TalkSession:
                 on_log=self._log,
             )
 
-        _write_status("Starting headless Codex & loading Caramel-2 on GPU...")
+        tts_status = " & loading Caramel-2 on GPU" if self.tts is not None else ""
+        _write_status(f"Starting headless {self.agent_name}{tts_status}...")
         t0 = time.perf_counter()
 
-        codex_task = asyncio.create_task(self.codex.start())
+        agent_task = asyncio.create_task(self.agent.start())
         tts_task = (
             asyncio.to_thread(self.tts.load) if self.tts is not None else asyncio.sleep(0, result="disabled")
         )
-        session_info, tts_device = await asyncio.gather(codex_task, tts_task)
+        session_info, tts_device = await asyncio.gather(agent_task, tts_task)
         _clear_status()
 
         tier_label = " [fast]" if session_info.service_tier == "fast" else ""
@@ -167,8 +175,8 @@ class TalkSession:
         speed_str = f", speed={self.tts.speed:.2g}x" if self.tts is not None else ""
         sys.stderr.write(
             f"\x1b[1mai-talk ready\x1b[0m ({time.perf_counter() - t0:.1f}s)\n"
-            f"  Codex:  {session_info.model}{tier_label}{effort_label} "
-            f"(mode={self.cfg.permission_mode}, thread={session_info.thread_id[:8]})\n"
+            f"  {self.agent_name}:  {session_info.model}{tier_label}{effort_label} "
+            f"(mode={self.cfg.permission_mode}, session={session_info.thread_id})\n"
             f"  TTS:    {tts_device} (voice={self.cfg.voice}, tone={self.cfg.tone}{speed_str})\n"
         )
         if needs_stt:
@@ -205,7 +213,7 @@ class TalkSession:
     async def close(self) -> None:
         if self.tts is not None:
             self.tts.close()
-        await self.codex.close()
+        await self.agent.close()
 
     async def run_turn(
         self,
@@ -213,7 +221,7 @@ class TalkSession:
         *,
         keys: Optional[_KeyReader] = None,
     ) -> bool:
-        """Send `user_text` to Codex and stream its reply to stdout + Caramel-2 TTS.
+        """Send `user_text` to the agent and stream its reply to stdout + Caramel-2 TTS.
 
         Returns True if the user barged in (interrupted), False if the turn finished normally.
         """
@@ -226,7 +234,7 @@ class TalkSession:
             nonlocal first_token
             if first_token:
                 _clear_status()
-                sys.stdout.write("\x1b[1;36mCodex:\x1b[0m ")
+                sys.stdout.write(f"\x1b[1;36m{self.agent_name}:\x1b[0m ")
                 first_token = False
             sys.stdout.write(delta)
             sys.stdout.flush()
@@ -243,9 +251,9 @@ class TalkSession:
 
         _write_status("\x1b[2mThinking...\x1b[0m")
 
-        async def run_codex_and_tts() -> None:
+        async def run_agent_and_tts() -> None:
             try:
-                await self.codex.ask(user_text, on_delta=on_delta, on_tool=on_tool)
+                await self.agent.ask(user_text, on_delta=on_delta, on_tool=on_tool)
             finally:
                 if self.tts is not None and not interrupted:
                     for tail in chunker.flush():
@@ -254,7 +262,7 @@ class TalkSession:
             if self.tts is not None and not interrupted:
                 await self.tts.wait_turn_done()
 
-        turn_task = asyncio.create_task(run_codex_and_tts())
+        turn_task = asyncio.create_task(run_agent_and_tts())
         key_task: Optional[asyncio.Task[str]] = None
         if keys is not None:
             keys.flush()
@@ -268,7 +276,7 @@ class TalkSession:
                 interrupted = True
                 if self.tts is not None:
                     self.tts.cancel()
-                await self.codex.interrupt()
+                await self.agent.interrupt()
                 turn_task.cancel()
                 try:
                     await turn_task

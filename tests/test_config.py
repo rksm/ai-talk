@@ -67,3 +67,27 @@ def test_resolve_key_falls_back_to_env_and_file(tmp_path: Path, monkeypatch) -> 
     key2, source2 = resolve_assemblyai_api_key(freestyle_db=missing_db, env_files=[env_file])
     assert key2 == "from-dotenv"
     assert source2 == str(env_file)
+
+
+def test_pi_options() -> None:
+    cfg = parse_args(["--agent", "pi", "--pi-command", "/custom/pi", "--model", "anthropic/claude-sonnet-4-5",
+                      "--effort", "off", "--resume", "session.jsonl"])
+    assert cfg.agent == "pi"
+    assert cfg.pi_command == "/custom/pi"
+    assert cfg.model == "anthropic/claude-sonnet-4-5"
+    assert cfg.effort == "off"
+    assert cfg.resume == "session.jsonl"
+    assert parse_args([]).agent == "codex"
+
+
+@pytest.mark.parametrize("options", [
+    ["--agent", "pi", "--fast"],
+    ["--agent", "pi", "--permission-mode", "read-only"],
+    ["--agent", "pi", "--permission-mode", "auto"],
+    ["--agent", "pi", "--permission-mode", "plan"],
+    ["--effort", "off"],
+    ["--effort", "max"],
+])
+def test_incompatible_agent_options(options) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(options)

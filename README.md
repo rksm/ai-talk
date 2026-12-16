@@ -1,10 +1,10 @@
 # ai-talk
 
-Talk to a headless Codex agent from your terminal:
+Talk to a headless Codex or Pi agent from your terminal:
 
 1. **Speech-to-text**: Streams microphone audio (`16 kHz` PCM via PipeWire/PulseAudio) to AssemblyAI `assemblyai-stt-3-7-realtime-agent` (reusing Freestyle's stored API key or `ASSEMBLYAI_API_KEY`).
-2. **Agent**: Drives `codex app-server` headlessly over stdio JSON-RPC (the same protocol used by `all-my-agents`), with `--model` and `--fast` (`service_tier=fast`) support.
-3. **Text-to-speech**: Streams Codex text deltas sentence-by-sentence directly into [Caramel-2 for Linux](https://github.com/rksm/caramel-2-linux) running in-process on your GPU (`CaramelEngine.stream`), playing audio aloud as the response is generated.
+2. **Agent**: Drives `codex app-server` over stdio JSON-RPC (default), or `pi --mode rpc` with `--agent pi`. Both support model selection, streaming replies, interruption, and session resuming. See [Pi usage](docs/pi.org).
+3. **Text-to-speech**: Streams agent text deltas sentence-by-sentence directly into [Caramel-2 for Linux](https://github.com/rksm/caramel-2-linux) running in-process on your GPU (`CaramelEngine.stream`), playing audio aloud as the response is generated.
 
 ## Quick start
 
@@ -17,6 +17,9 @@ nix run . -- --fast
 # Pick a specific Codex model + fast service tier
 nix run . -- -m gpt-6.3-astra --fast
 
+# Use Pi with its configured model and credentials
+nix run . -- --agent pi
+
 # Continuous hands-free mode (uses AssemblyAI end_of_turn detection)
 nix run . -- --hands-free --turn-silence-ms 3000 --fast
 
@@ -26,7 +29,7 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 
 ## Controls (interactive mode)
 
-- **`Space` / `Enter`**: Start recording → press again to send. Press while Codex is speaking to interrupt and immediately start talking (barge-in).
+- **`Space` / `Enter`**: Start recording → press again to send. Press while the agent is speaking to interrupt and immediately start talking (barge-in).
 - **`>` / `<`** (or `+` / `-`): Increase / decrease playback speed by `0.1x` (`0.5x`–`2.5x`, pitch-preserved via Rubber Band) — works live while speech is playing.
 - **`=`**: Reset playback speed to `1.0x`.
 - **`Esc`**: Cancel recording, or stop playback without starting a new recording.
@@ -37,12 +40,14 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 
 | Flag | Description |
 | --- | --- |
-| `-m, --model MODEL` | Codex model override (defaults to `~/.codex/config.toml`) |
+| `--agent AGENT` | `codex` (default) or `pi` |
+| `--pi-command PATH` | Pi executable (default: `pi`, must be on PATH) |
+| `-m, --model MODEL` | Model override; Pi accepts `provider/model` (defaults to the agent configuration) |
 | `--fast` | Enable Codex fast service tier (`service_tier=fast`) |
-| `--effort LEVEL` | Codex reasoning effort (`none\|minimal\|low\|medium\|high\|xhigh`) |
-| `--permission-mode MODE` | `full-access` (default, like `ama`), `auto`, `read-only`, `plan` |
-| `--cwd DIR` | Working directory for Codex (default: current directory) |
-| `--resume THREAD_ID` | Resume an existing Codex thread |
+| `--effort LEVEL` | Reasoning effort (`none\|minimal\|low\|medium\|high\|xhigh`); Pi also accepts `off` and `max`, with `none` mapped to `off` |
+| `--permission-mode MODE` | Codex: `full-access` (default, like `ama`), `auto`, `read-only`, `plan`; Pi supports only `full-access` |
+| `--cwd DIR` | Working directory for the agent (default: current directory) |
+| `--resume THREAD_ID` | Resume a Codex thread or Pi session path/ID |
 | `--raw-instructions` | Skip the default voice-friendly developer instructions |
 | `--hands-free` | Continuous voice conversation via AssemblyAI `end_of_turn` |
 | `--turn-silence-ms MS` | Hands-free pause before sending, in milliseconds (50–10000; default: AssemblyAI preset) |
@@ -51,8 +56,8 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 | `--tone TONE` | `normal\|thinking\|happy\|excited\|serious\|shout` |
 | `--steps N` | Caramel-2 flow steps (default: `16`; `10` is slightly faster) |
 | `--speed X` | Initial playback speed multiplier (`0.5`–`2.5`, default: `1.0`) |
-| `--no-tts` | Print Codex responses without audio playback |
-| `--verbose` | Show STT, Codex, and TTS latency diagnostics |
+| `--no-tts` | Print agent responses without audio playback |
+| `--verbose` | Show STT, agent, and TTS latency diagnostics |
 
 ## AssemblyAI API key lookup
 

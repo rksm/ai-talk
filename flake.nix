@@ -1,5 +1,5 @@
 {
-  description = "Voice conversation CLI for headless Codex using AssemblyAI STT 3.7 Realtime Agent and Caramel-2 GPU TTS";
+  description = "Voice conversation CLI for headless Codex or Pi using AssemblyAI STT 3.7 Realtime Agent and Caramel-2 GPU TTS";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -83,7 +83,7 @@
               '';
 
               meta = with p.lib; {
-                description = "Voice conversation CLI for headless Codex with AssemblyAI STT and Caramel-2 TTS";
+                description = "Voice conversation CLI for headless Codex or Pi with AssemblyAI STT and Caramel-2 TTS";
                 mainProgram = "ai-talk";
               };
             };

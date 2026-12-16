@@ -1,0 +1,47 @@
+#+TITLE: Using Pi with AI-Talk
+
+* Start a conversation
+
+Install Pi separately and make the =pi= command available on PATH. AI-Talk
+starts =pi --mode rpc= in the directory selected by =--cwd=. It uses Pi's
+configured model, credentials, tools, extensions, and session storage.
+Codex remains the default backend.
+
+#+BEGIN_SRC sh
+nix run . -- --agent pi
+
+# Select a model and thinking level.
+nix run . -- --agent pi --model anthropic/claude-sonnet-4-5 --effort high
+
+# Test a reply without microphone input or audio playback.
+nix run . -- --agent pi --no-tts --text "Say hello in one sentence."
+
+# Resume the session ID shown at startup, or pass its session file path.
+nix run . -- --agent pi --resume SESSION_ID
+#+END_SRC
+
+Use =--pi-command /path/to/pi= to select another executable. AI-Talk requires
+a Pi version that emits the =agent_settled= RPC event. It waits for this event
+so automatic retries and compaction recovery finish before the next prompt.
+
+* Voice controls and instructions
+
+Pi replies use the same speech synthesis, playback speed controls, push-to-talk,
+and hands-free modes as Codex. Press Space or Enter during a reply to abort Pi's
+current operation and start recording. Tool activity appears in the terminal;
+only assistant text is spoken. Thinking and tool output are not spoken.
+
+AI-Talk appends its voice instructions to Pi's system prompt. Use
+=--instructions= to replace these voice instructions, or =--raw-instructions=
+to use Pi's prompt without that addition.
+
+* Options and limits
+
+- =--effort none= maps to Pi's =off=. Pi also accepts =off=, =minimal=, =low=,
+  =medium=, =high=, =xhigh=, and =max=. Model support varies.
+- =--fast= is specific to Codex and is rejected with =--agent pi=.
+- Pi runs with its normal tool permissions. AI-Talk does not provide a sandbox
+  for Pi. Codex's =auto=, =read-only=, and =plan= permission modes are rejected.
+- Extension notifications and status messages appear as tool activity.
+  Extension dialogs are cancelled with a visible status message because
+  AI-Talk does not provide a dialog interface.

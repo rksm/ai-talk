@@ -1,7 +1,7 @@
 [project]
 name = "ai-talk"
 version = "0.1.0"
-description = "Voice conversation CLI for headless Codex using AssemblyAI STT 3.7 Realtime Agent and Caramel-2 GPU TTS"
+description = "Voice conversation CLI for headless Codex or Pi using AssemblyAI STT 3.7 Realtime Agent and Caramel-2 GPU TTS"
 requires-python = ">=3.11"
 dependencies = [
     "websockets>=13.0",

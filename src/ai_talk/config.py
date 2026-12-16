@@ -32,6 +32,8 @@ PERMISSION_MODES = ("full-access", "auto", "read-only", "plan")
 
 @dataclass
 class TalkConfig:
+    agent: str = "codex"
+    pi_command: str = "pi"
     model: Optional[str] = None
     fast: bool = False
     effort: Optional[str] = None
@@ -150,58 +152,69 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ai-talk",
         description=(
-            "Talk to a headless Codex agent via AssemblyAI STT 3.7 Realtime Agent "
+            "Talk to a headless Codex or Pi agent via AssemblyAI STT 3.7 Realtime Agent "
             "and streaming Caramel-2 GPU text-to-speech."
         ),
     )
 
-    codex = parser.add_argument_group("Codex agent")
-    codex.add_argument(
+    agent = parser.add_argument_group("Agent")
+    agent.add_argument(
+        "--agent",
+        choices=("codex", "pi"),
+        default="codex",
+        help="Agent backend (default: codex).",
+    )
+    agent.add_argument(
+        "--pi-command",
+        default="pi",
+        help="Path or name of the Pi binary (default: pi).",
+    )
+    agent.add_argument(
         "-m",
         "--model",
         default=None,
-        help="Codex model to use (defaults to Codex's configured model).",
+        help="Model override (Pi accepts provider/model; defaults to the agent configuration).",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--fast",
         action="store_true",
         help="Enable Codex fast mode (service_tier=fast).",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--effort",
-        choices=("none", "minimal", "low", "medium", "high", "xhigh"),
+        choices=("none", "off", "minimal", "low", "medium", "high", "xhigh", "max"),
         default=None,
-        help="Codex reasoning effort override.",
+        help="Reasoning effort override (Pi also accepts off and max; none maps to off for Pi).",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--permission-mode",
         choices=PERMISSION_MODES,
         default="full-access",
         help="Codex approval/sandbox preset (default: full-access, like ama).",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--cwd",
         type=Path,
         default=Path.cwd(),
-        help="Working directory for the Codex agent (default: current directory).",
+        help="Working directory for the agent (default: current directory).",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--resume",
         default=None,
-        metavar="THREAD_ID",
-        help="Resume an existing Codex thread ID instead of starting a new one.",
+        metavar="SESSION",
+        help="Resume a Codex thread ID or a Pi session path/ID.",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--raw-instructions",
         action="store_true",
-        help="Do not inject the default voice-friendly developer instructions.",
+        help="Do not add the default voice instructions.",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--instructions",
         default=None,
-        help="Custom developer instructions to pass to Codex.",
+        help="Custom voice instructions (appended to the system prompt for Pi).",
     )
-    codex.add_argument(
+    agent.add_argument(
         "--codex-command",
         default="codex",
         help="Path or name of the codex binary (default: codex).",
@@ -344,6 +357,13 @@ def build_parser() -> argparse.ArgumentParser:
 def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.agent == "pi":
+        if args.fast:
+            parser.error("--fast is only supported by Codex")
+        if args.permission_mode != "full-access":
+            parser.error("Pi does not support Codex approval/sandbox modes; use --permission-mode full-access")
+    elif args.effort in ("off", "max"):
+        parser.error("--effort off/max are only supported by Pi")
     if args.turn_silence_ms is not None and not 50 <= args.turn_silence_ms <= 10000:
         parser.error("--turn-silence-ms must be between 50 and 10000")
     if args.instructions is not None:
@@ -354,6 +374,8 @@ def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
         instructions = DEFAULT_VOICE_INSTRUCTIONS
 
     return TalkConfig(
+        agent=args.agent,
+        pi_command=args.pi_command,
         model=args.model,
         fast=args.fast,
         effort=args.effort,
