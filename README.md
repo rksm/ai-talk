@@ -18,7 +18,7 @@ nix run . -- --fast
 nix run . -- -m gpt-6.3-astra --fast
 
 # Continuous hands-free mode (uses AssemblyAI end_of_turn detection)
-nix run . -- --hands-free --fast
+nix run . -- --hands-free --turn-silence-ms 3000 --fast
 
 # Single-turn non-interactive test (skip mic, play streaming GPU TTS)
 nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust memory-safe."
@@ -45,6 +45,7 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 | `--resume THREAD_ID` | Resume an existing Codex thread |
 | `--raw-instructions` | Skip the default voice-friendly developer instructions |
 | `--hands-free` | Continuous voice conversation via AssemblyAI `end_of_turn` |
+| `--turn-silence-ms MS` | Hands-free pause before sending, in milliseconds (50–10000; default: AssemblyAI preset) |
 | `--language CODE` | AssemblyAI language hint (repeatable, e.g. `--language en --language de`) |
 | `-v, --voice VOICE` | `caramel-2-female` (default) or `caramel-2-male` |
 | `--tone TONE` | `normal\|thinking\|happy\|excited\|serious\|shout` |

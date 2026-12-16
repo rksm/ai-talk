@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from urllib.parse import parse_qs, urlsplit
 
 import websockets
 
@@ -80,7 +81,8 @@ def test_assemblyai_push_to_talk_and_hands_free() -> None:
                 stop.set()
 
             transcript = await stt.transcribe_stream(
-                audio_ptt(), stop, auto_endpoint=False, on_partial=partials.append
+                audio_ptt(), stop, auto_endpoint=False, on_partial=partials.append,
+                turn_silence_ms=3000,
             )
             assert transcript == "Hello Codex!"
             assert partials[-1] == "Hello Codex!"
@@ -94,11 +96,16 @@ def test_assemblyai_push_to_talk_and_hands_free() -> None:
                     await asyncio.sleep(0.03)
 
             transcript_hf = await stt.transcribe_stream(
-                audio_hf(), cancel, auto_endpoint=True
+                audio_hf(), cancel, auto_endpoint=True, turn_silence_ms=3000
             )
             assert transcript_hf == "Hello Codex!"
 
         assert seen_headers == ["test-aai-key", "test-aai-key"]
+        ptt_params, hands_free_params = (parse_qs(urlsplit(path).query) for path in seen_paths)
+        assert "min_turn_silence" not in ptt_params
+        assert "max_turn_silence" not in ptt_params
+        assert hands_free_params["min_turn_silence"] == ["3000"]
+        assert hands_free_params["max_turn_silence"] == ["3000"]
         assert all("speech_model=assemblyai-stt-3-7-realtime-agent" in p for p in seen_paths)
 
     asyncio.run(scenario())

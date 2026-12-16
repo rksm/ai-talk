@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+
+import pytest
 from pathlib import Path
 
 from ai_talk.config import (
@@ -22,6 +24,14 @@ def test_parse_args_model_and_fast(tmp_path: Path) -> None:
     assert cfg.stt_model == DEFAULT_STT_MODEL
     assert cfg.instructions == DEFAULT_VOICE_INSTRUCTIONS
     assert cfg.cwd == tmp_path.resolve()
+
+
+def test_turn_silence_setting() -> None:
+    assert parse_args([]).turn_silence_ms is None
+    assert parse_args(["--turn-silence-ms", "3000"]).turn_silence_ms == 3000
+    for value in ("49", "10001"):
+        with pytest.raises(SystemExit):
+            parse_args(["--turn-silence-ms", value])
 
 
 def test_parse_args_raw_instructions() -> None:

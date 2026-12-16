@@ -420,6 +420,7 @@ class TalkSession:
                     mic_device=self.cfg.mic_device,
                     vad_threshold=self.cfg.vad_threshold,
                     prebuffer_ms=self.cfg.vad_prebuffer_ms,
+                    turn_silence_ms=self.cfg.turn_silence_ms,
                     on_speech_start=lambda: _write_status("\x1b[1;31m● Hearing speech...\x1b[0m"),
                     on_partial=lambda t: _write_status(f"\x1b[1;31m●\x1b[0m {t}"),
                 )

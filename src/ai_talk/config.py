@@ -42,6 +42,7 @@ class TalkConfig:
     codex_command: str = "codex"
 
     hands_free: bool = False
+    turn_silence_ms: Optional[int] = None
     stt_model: str = DEFAULT_STT_MODEL
     languages: List[str] = field(default_factory=list)
     keyterms: List[str] = field(default_factory=list)
@@ -213,6 +214,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Continuous hands-free conversation using AssemblyAI end_of_turn detection.",
     )
     stt.add_argument(
+        "--turn-silence-ms",
+        type=int,
+        default=None,
+        metavar="MS",
+        help="Hands-free silence before sending (50–10000 ms; default: AssemblyAI preset).",
+    )
+    stt.add_argument(
         "--stt-model",
         default=DEFAULT_STT_MODEL,
         help=f"AssemblyAI streaming speech model (default: {DEFAULT_STT_MODEL}).",
@@ -334,7 +342,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.turn_silence_ms is not None and not 50 <= args.turn_silence_ms <= 10000:
+        parser.error("--turn-silence-ms must be between 50 and 10000")
     if args.instructions is not None:
         instructions: Optional[str] = args.instructions
     elif args.raw_instructions:
@@ -352,6 +363,7 @@ def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
         instructions=instructions,
         codex_command=args.codex_command,
         hands_free=args.hands_free,
+        turn_silence_ms=args.turn_silence_ms,
         stt_model=args.stt_model,
         languages=args.languages,
         keyterms=args.keyterms,

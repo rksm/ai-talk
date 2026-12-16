@@ -38,6 +38,7 @@ def build_streaming_url(
     keyterms: Optional[List[str]] = None,
     inactivity_timeout: int = INACTIVITY_TIMEOUT_S,
     base_url: str = STREAMING_URL,
+    turn_silence_ms: Optional[int] = None,
 ) -> str:
     """Build the AssemblyAI v3 streaming WebSocket URL with query parameters."""
     model_name = speech_model.split("/", 1)[-1]
@@ -47,6 +48,9 @@ def build_streaming_url(
         "sample_rate": str(CAPTURE_SAMPLE_RATE),
         "inactivity_timeout": str(inactivity_timeout),
     }
+    if turn_silence_ms is not None:
+        params["min_turn_silence"] = str(turn_silence_ms)
+        params["max_turn_silence"] = str(turn_silence_ms)
     if model_name.startswith("universal-streaming"):
         params["format_turns"] = "true"
     else:
@@ -87,6 +91,7 @@ class AssemblyAIRealtimeSTT:
         auto_endpoint: bool = False,
         on_partial: Optional[Callable[[str], None]] = None,
         initial_chunks: Optional[List[bytes]] = None,
+        turn_silence_ms: Optional[int] = None,
     ) -> str:
         """Stream PCM audio chunks to AssemblyAI and return the finalized transcript.
 
@@ -101,6 +106,7 @@ class AssemblyAIRealtimeSTT:
             languages=self.languages,
             keyterms=self.keyterms,
             base_url=self.base_url,
+            turn_silence_ms=turn_silence_ms if auto_endpoint else None,
         )
         turns: Dict[int, str] = {}
         commit_requested = False
@@ -255,6 +261,7 @@ async def listen_hands_free(
     mic_device: Optional[str] = None,
     vad_threshold: float = 0.012,
     prebuffer_ms: int = 500,
+    turn_silence_ms: Optional[int] = None,
     on_speech_start: Optional[Callable[[], None]] = None,
     on_partial: Optional[Callable[[str], None]] = None,
 ) -> str:
@@ -289,6 +296,7 @@ async def listen_hands_free(
                     auto_endpoint=True,
                     on_partial=on_partial,
                     initial_chunks=list(ring),
+                    turn_silence_ms=turn_silence_ms,
                 )
         return ""
     finally:
