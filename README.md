@@ -41,7 +41,7 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 | `--fast` | Enable Codex fast service tier (`service_tier=fast`) |
 | `--effort LEVEL` | Codex reasoning effort (`none\|minimal\|low\|medium\|high\|xhigh`) |
 | `--permission-mode MODE` | `full-access` (default, like `ama`), `auto`, `read-only`, `plan` |
-| `--cwd DIR` | Working directory for Codex (default: current directory) |
+| `--cd DIR`, `--cwd DIR` | Working directory for Codex (default: current directory) |
 | `--resume THREAD_ID` | Resume an existing Codex thread |
 | `--raw-instructions` | Skip the default voice-friendly developer instructions |
 | `--hands-free` | Continuous voice conversation via AssemblyAI `end_of_turn` |

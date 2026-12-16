@@ -24,6 +24,14 @@ def test_parse_args_model_and_fast(tmp_path: Path) -> None:
     assert cfg.cwd == tmp_path.resolve()
 
 
+def test_parse_args_cd_resolves_relative_directory(tmp_path: Path, monkeypatch) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    assert parse_args(["--cd", "project"]).cwd == project.resolve()
+
+
 def test_parse_args_raw_instructions() -> None:
     cfg = parse_args(["--raw-instructions"])
     assert cfg.instructions is None
