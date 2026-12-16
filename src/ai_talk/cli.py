@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import select
+import shutil
 import sys
 import termios
 import time
 import tty
+import unicodedata
 from contextlib import contextmanager
 from typing import Iterator, List, Optional
 
@@ -85,16 +88,32 @@ class _KeyReader:
         self._queue.put_nowait(ch)
 
 
-def _clear_status() -> None:
-    sys.stderr.write("\r\x1b[2K")
-    sys.stderr.flush()
+_status_text = ""
 
 
 def _write_status(msg: str) -> None:
-    # Truncate to avoid wrapping status lines in narrow terminals.
-    clipped = msg if len(msg) <= 108 else msg[:105] + "..."
-    sys.stderr.write(f"\r\x1b[2K{clipped}")
+    global _status_text
+    # Return to the first row of the previous update, including soft wraps.
+    width = shutil.get_terminal_size().columns
+    rows = column = 0
+    for char in _status_text:
+        if char == "\n":
+            rows += 1
+            column = 0
+        elif not unicodedata.combining(char):
+            cells = 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+            if column + cells > width:
+                rows += 1
+                column = 0
+            column += cells
+    up = f"\x1b[{rows}A" if rows else ""
+    sys.stderr.write(f"\r{up}\x1b[J{msg}")
     sys.stderr.flush()
+    _status_text = re.sub(r"\x1b\[[0-9;]*m", "", msg)
+
+
+def _clear_status() -> None:
+    _write_status("")
 
 
 class TalkSession:
