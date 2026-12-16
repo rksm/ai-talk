@@ -1,0 +1,21 @@
+[project]
+name = "ai-talk"
+version = "0.1.0"
+description = "Voice conversation CLI for headless Codex using AssemblyAI STT 3.7 Realtime Agent and Caramel-2 GPU TTS"
+requires-python = ">=3.11"
+dependencies = [
+    "websockets>=13.0",
+    "numpy>=2.0",
+    "scipy>=1.15",
+    "soundfile>=0.13",
+    "safetensors>=0.4.5",
+    "tokenizers>=0.20",
+    "huggingface-hub>=0.28",
+]
+
+[project.scripts]
+ai-talk = "ai_talk.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
