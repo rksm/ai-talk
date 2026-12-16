@@ -176,6 +176,7 @@ class StreamingAudioPlayer:
 
         self._gen_lock = threading.Lock()
         self._generation = 0
+        self._pending_samples = 0
         self._cancel_event = threading.Event()
         self._turn_done_event = threading.Event()
         self._turn_done_event.set()
@@ -200,6 +201,11 @@ class StreamingAudioPlayer:
             self._speed = clamp_speed(self._speed + delta)
             return self._speed
 
+    @property
+    def pending_seconds(self) -> float:
+        with self._gen_lock:
+            return self._pending_samples / PLAYBACK_SAMPLE_RATE / self.speed
+
     def begin_turn(self) -> int:
         with self._gen_lock:
             self._generation += 1
@@ -215,6 +221,7 @@ class StreamingAudioPlayer:
         with self._gen_lock:
             if gen != self._generation or self._cancel_event.is_set():
                 return False
+            self._pending_samples += samples.size
             self._queue.put((gen, np.asarray(samples, dtype=np.float32)))
             return True
 
@@ -244,6 +251,7 @@ class StreamingAudioPlayer:
         self._pump.join(timeout=2.0)
 
     def _drain_queue_locked(self) -> None:
+        self._pending_samples = 0
         while True:
             try:
                 self._queue.get_nowait()
@@ -327,8 +335,7 @@ class StreamingAudioPlayer:
     def _run_pump(self) -> None:
         stretcher: Optional[RubberBandTimeStretcher] = None
         active_gen: Optional[int] = None
-        stream_start: Optional[float] = None
-        written_samples = 0
+        play_until = 0.0
 
         try:
             while True:
@@ -350,15 +357,12 @@ class StreamingAudioPlayer:
                                 self._write_raw(tail)
                         self._drain_proc()
                         active_gen = None
-                        stream_start = None
-                        written_samples = 0
                     self._turn_done_event.set()
                     continue
 
                 if active_gen != gen:
                     active_gen = gen
-                    stream_start = None
-                    written_samples = 0
+                    play_until = 0.0
                     if stretcher is None:
                         stretcher = RubberBandTimeStretcher(
                             sample_rate=PLAYBACK_SAMPLE_RATE,
@@ -373,29 +377,27 @@ class StreamingAudioPlayer:
                         with self._proc_lock:
                             self._cleanup_proc_locked(kill=True)
                         active_gen = None
-                        stream_start = None
-                        written_samples = 0
                         break
                     frame = samples[offset : offset + _PLAYBACK_FRAME_SAMPLES]
                     stretched = stretcher.process(frame, speed=self.speed)
                     if stretched.size == 0:
                         continue
-                    if stream_start is None:
-                        stream_start = time.monotonic()
                     if not self._write_raw(stretched):
                         break
-                    written_samples += stretched.size
-                    elapsed = time.monotonic() - stream_start
-                    ahead = (written_samples / PLAYBACK_SAMPLE_RATE) - elapsed
+                    # Don't count network gaps as time spent playing audio.
+                    now = time.monotonic()
+                    play_until = max(play_until, now) + stretched.size / PLAYBACK_SAMPLE_RATE
+                    ahead = play_until - now
                     if ahead > _MAX_BUFFER_AHEAD_S:
                         # Interruptible sleep keeps PipeWire fed without building a long backlog.
                         if self._cancel_event.wait(ahead - (_MAX_BUFFER_AHEAD_S * 0.5)):
                             with self._proc_lock:
                                 self._cleanup_proc_locked(kill=True)
                             active_gen = None
-                            stream_start = None
-                            written_samples = 0
                             break
+                with self._gen_lock:
+                    if gen == self._generation:
+                        self._pending_samples -= samples.size
         finally:
             if stretcher is not None:
                 stretcher.close()

@@ -1,4 +1,4 @@
-"""Interactive voice conversation CLI tying together AssemblyAI, agents, and Caramel-2."""
+"""Interactive voice conversation CLI tying together AssemblyAI, agents, and streaming speech."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import tty
 from contextlib import contextmanager
 from typing import Iterator, List, Optional
 
+from .assemblyai_tts import AssemblyAITTS
 from .codex import CodexAppServerClient
 from .config import TalkConfig, parse_args, resolve_assemblyai_api_key
 from .pi import PiRPCClient
@@ -121,10 +122,9 @@ class TalkSession:
                 **agent_options, fast=cfg.fast, permission_mode=cfg.permission_mode,
                 resume_thread_id=cfg.resume, command=cfg.codex_command,
             )
-        self.tts: Optional[StreamingCaramelTTS] = (
-            None
-            if cfg.no_tts
-            else StreamingCaramelTTS(
+        self.tts: StreamingCaramelTTS | AssemblyAITTS | None = None
+        if not cfg.no_tts and cfg.tts_model == "caramel-2":
+            self.tts = StreamingCaramelTTS(
                 voice=cfg.voice,
                 tone=cfg.tone,
                 steps=cfg.steps,
@@ -137,13 +137,13 @@ class TalkSession:
                 speed=cfg.speed,
                 on_log=self._log,
             )
-        )
         self.stt: Optional[AssemblyAIRealtimeSTT] = None
         self._key_source = "unused"
 
     async def start(self) -> None:
         needs_stt = self.cfg.text is None
-        if needs_stt:
+        remote_tts = not self.cfg.no_tts and self.cfg.tts_model != "caramel-2"
+        if needs_stt or remote_tts:
             api_key, source = resolve_assemblyai_api_key(explicit_key=self.cfg.assemblyai_key)
             if not api_key:
                 raise RuntimeError(
@@ -151,33 +151,41 @@ class TalkSession:
                     "or pass --assemblyai-key."
                 )
             self._key_source = source
-            self.stt = AssemblyAIRealtimeSTT(
-                api_key=api_key,
-                speech_model=self.cfg.stt_model,
-                languages=self.cfg.languages,
-                keyterms=self.cfg.keyterms,
-                on_log=self._log,
-            )
+            if remote_tts:
+                self.tts = AssemblyAITTS(self.cfg, api_key)
+            if needs_stt:
+                self.stt = AssemblyAIRealtimeSTT(
+                    api_key=api_key,
+                    speech_model=self.cfg.stt_model,
+                    languages=self.cfg.languages,
+                    keyterms=self.cfg.keyterms,
+                    on_log=self._log,
+                )
 
-        tts_status = " & loading Caramel-2 on GPU" if self.tts is not None else ""
+        local_tts = isinstance(self.tts, StreamingCaramelTTS)
+        tts_status = " & loading Caramel-2" if local_tts else ""
         _write_status(f"Starting headless {self.agent_name}{tts_status}...")
         t0 = time.perf_counter()
 
-        agent_task = asyncio.create_task(self.agent.start())
-        tts_task = (
-            asyncio.to_thread(self.tts.load) if self.tts is not None else asyncio.sleep(0, result="disabled")
-        )
-        session_info, tts_device = await asyncio.gather(agent_task, tts_task)
+        if local_tts:
+            session_info, tts_device = await asyncio.gather(
+                self.agent.start(), asyncio.to_thread(self.tts.load)
+            )
+        else:
+            session_info = await self.agent.start()
+            tts_device = self.cfg.tts_model if remote_tts else "disabled"
         _clear_status()
 
         tier_label = " [fast]" if session_info.service_tier == "fast" else ""
         effort_label = f" effort={session_info.effort}" if session_info.effort else ""
-        speed_str = f", speed={self.tts.speed:.2g}x" if self.tts is not None else ""
+        if self.tts is not None:
+            tone = f", tone={self.cfg.tone}" if local_tts else ""
+            tts_device += f" (voice={self.cfg.voice}{tone}, speed={self.tts.player.speed:.2g}x)"
         sys.stderr.write(
             f"\x1b[1mai-talk ready\x1b[0m ({time.perf_counter() - t0:.1f}s)\n"
             f"  {self.agent_name}:  {session_info.model}{tier_label}{effort_label} "
             f"(mode={self.cfg.permission_mode}, session={session_info.thread_id})\n"
-            f"  TTS:    {tts_device} (voice={self.cfg.voice}, tone={self.cfg.tone}{speed_str})\n"
+            f"  TTS:    {tts_device}\n"
         )
         if needs_stt:
             mode_str = "hands-free (AssemblyAI end_of_turn)" if self.cfg.hands_free else "press Space/Enter to talk"
@@ -196,11 +204,11 @@ class TalkSession:
         if self.tts is None:
             return False
         if ch in (">", "+"):
-            new_speed = self.tts.adjust_speed(SPEED_STEP)
+            new_speed = self.tts.player.adjust_speed(SPEED_STEP)
         elif ch in ("<", "-"):
-            new_speed = self.tts.adjust_speed(-SPEED_STEP)
+            new_speed = self.tts.player.adjust_speed(-SPEED_STEP)
         elif ch == "=":
-            new_speed = self.tts.set_speed(1.0)
+            new_speed = self.tts.player.set_speed(1.0)
         else:
             return False
         if inline:
@@ -221,7 +229,7 @@ class TalkSession:
         *,
         keys: Optional[_KeyReader] = None,
     ) -> bool:
-        """Send `user_text` to the agent and stream its reply to stdout + Caramel-2 TTS.
+        """Send `user_text` to the agent and stream its reply to stdout and TTS.
 
         Returns True if the user barged in (interrupted), False if the turn finished normally.
         """
@@ -327,7 +335,7 @@ class TalkSession:
         start_recording_now = False
         while True:
             if not start_recording_now:
-                speed_hint = f" · {self.tts.speed:.2g}x" if self.tts is not None else ""
+                speed_hint = f" · {self.tts.player.speed:.2g}x" if self.tts is not None else ""
                 _write_status(
                     f"Ready — Space/Enter to talk (>/< speed{speed_hint} · t = type · q = quit)"
                 )

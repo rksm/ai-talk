@@ -79,16 +79,6 @@ class StreamingCaramelTTS:
     def is_speaking(self) -> bool:
         return self._speaking.is_set()
 
-    @property
-    def speed(self) -> float:
-        return self.player.speed
-
-    def set_speed(self, speed: float) -> float:
-        return self.player.set_speed(speed)
-
-    def adjust_speed(self, delta: float) -> float:
-        return self.player.adjust_speed(delta)
-
     def load(self) -> str:
         """Load Caramel-2 weights into GPU memory (call once at startup)."""
         from caramel import CaramelEngine, default_weights_dir

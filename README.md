@@ -4,7 +4,7 @@ Talk to a headless Codex or Pi agent from your terminal:
 
 1. **Speech-to-text**: Streams microphone audio (`16 kHz` PCM via PipeWire/PulseAudio) to AssemblyAI `assemblyai-stt-3-7-realtime-agent` (reusing Freestyle's stored API key or `ASSEMBLYAI_API_KEY`).
 2. **Agent**: Drives `codex app-server` over stdio JSON-RPC (default), or `pi --mode rpc` with `--agent pi`. Both support model selection, streaming replies, interruption, and session resuming. See [Pi usage](docs/pi.org).
-3. **Text-to-speech**: Streams agent text deltas sentence-by-sentence directly into [Caramel-2 for Linux](https://github.com/rksm/caramel-2-linux) running in-process on your GPU (`CaramelEngine.stream`), playing audio aloud as the response is generated.
+3. **Text-to-speech** streams replies through [Caramel-2 for Linux](https://github.com/rksm/caramel-2-linux) on your GPU by default. Choose AssemblyAI to send reply text to its US service for English speech instead.
 
 ## Quick start
 
@@ -13,6 +13,9 @@ cd ~/projects/ai/ai-talk
 
 # Default: press Space/Enter to start & stop talking, Codex default model
 nix run . -- --fast
+
+# Stream AssemblyAI speech using the same API key as transcription
+nix run . -- --tts-model assemblyai
 
 # Pick a specific Codex model + fast service tier
 nix run . -- -m gpt-6.3-astra --fast
@@ -52,12 +55,17 @@ nix run . -- --fast --text "Give me a two-sentence summary of what makes Rust me
 | `--hands-free` | Continuous voice conversation via AssemblyAI `end_of_turn` |
 | `--turn-silence-ms MS` | Hands-free pause before sending, in milliseconds (50–10000; default: AssemblyAI preset) |
 | `--language CODE` | AssemblyAI language hint (repeatable, e.g. `--language en --language de`) |
-| `-v, --voice VOICE` | `caramel-2-female` (default) or `caramel-2-male` |
+| `--tts-model MODEL` | `caramel-2` (default), `assemblyai` (service default), `assemblyai-tts-1-1` or `assemblyai-tts-1` |
+| `-v, --voice VOICE` | `caramel-2-female` (default) or `caramel-2-male` for Caramel-2. AssemblyAI accepts a voice ID and defaults to `aai-montgomery`. |
 | `--tone TONE` | `normal\|thinking\|happy\|excited\|serious\|shout` |
 | `--steps N` | Caramel-2 flow steps (default: `16`; `10` is slightly faster) |
 | `--speed X` | Initial playback speed multiplier (`0.5`–`2.5`, default: `1.0`) |
 | `--no-tts` | Print agent responses without audio playback |
 | `--verbose` | Show STT, agent, and TTS latency diagnostics |
+
+## Interrupting AssemblyAI speech
+
+AssemblyAI [bills for text passed to synthesis](https://www.assemblyai.com/docs/tts/message-frames#cancel), including speech you interrupt. To limit that cost, ai-talk sends up to 180 characters at a time and waits until at most half a second of audio remains in its queue before requesting more. Interrupting stops playback, cancels active synthesis and discards unsent text. Slow connections can introduce pauses between chunks.
 
 ## AssemblyAI API key lookup
 

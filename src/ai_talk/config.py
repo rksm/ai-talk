@@ -52,6 +52,7 @@ class TalkConfig:
     vad_threshold: float = 0.012
     vad_prebuffer_ms: int = 500
 
+    tts_model: str = "caramel-2"
     voice: str = "caramel-2-female"
     tone: str = "normal"
     steps: int = 16
@@ -153,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ai-talk",
         description=(
             "Talk to a headless Codex or Pi agent via AssemblyAI STT 3.7 Realtime Agent "
-            "and streaming Caramel-2 GPU text-to-speech."
+            "and streaming Caramel-2 or AssemblyAI text-to-speech."
         ),
     )
 
@@ -264,13 +265,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mic RMS threshold (0..1) that wakes AssemblyAI in --hands-free mode (default: 0.012).",
     )
 
-    tts = parser.add_argument_group("Text-to-speech (Caramel-2)")
+    tts = parser.add_argument_group("Text-to-speech")
+    tts.add_argument(
+        "--tts-model",
+        choices=("caramel-2", "assemblyai", "assemblyai-tts-1-1", "assemblyai-tts-1"),
+        default="caramel-2",
+        help="Local Caramel-2 (default) or AssemblyAI (service default or specific model).",
+    )
     tts.add_argument(
         "-v",
         "--voice",
-        choices=VOICES,
-        default="caramel-2-female",
-        help="Caramel-2 voice (default: caramel-2-female).",
+        help="Caramel-2 voice (caramel-2-female or caramel-2-male) or AssemblyAI voice ID (default: aai-montgomery).",
     )
     tts.add_argument(
         "--tone",
@@ -311,7 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--gain",
         type=float,
         default=1.0,
-        help="Playback gain multiplier for Caramel-2 audio (default: 1.0).",
+        help="Playback gain multiplier for audio (default: 1.0).",
     )
     tts.add_argument(
         "--speed",
@@ -344,7 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--no-tts",
         action="store_true",
-        help="Disable Caramel-2 audio synthesis and playback (text output only).",
+        help="Disable audio synthesis and playback (text output only).",
     )
     mode.add_argument(
         "--verbose",
@@ -357,6 +362,12 @@ def build_parser() -> argparse.ArgumentParser:
 def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.tts_model == "caramel-2":
+        if args.voice is not None and args.voice not in VOICES:
+            parser.error(f"--voice must be one of {', '.join(VOICES)} for Caramel-2")
+        args.voice = args.voice or VOICES[0]
+    else:
+        args.voice = args.voice or "aai-montgomery"
     if args.agent == "pi":
         if args.fast:
             parser.error("--fast is only supported by Codex")
@@ -391,6 +402,7 @@ def parse_args(argv: Optional[List[str]] = None) -> TalkConfig:
         keyterms=args.keyterms,
         assemblyai_key=args.assemblyai_key,
         vad_threshold=args.vad_threshold,
+        tts_model=args.tts_model,
         voice=args.voice,
         tone=args.tone,
         steps=args.steps,
